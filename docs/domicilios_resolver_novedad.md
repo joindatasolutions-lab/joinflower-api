@@ -124,6 +124,13 @@ en `motivoNoEntregado` no deben utilizarse como contador de novedades abiertas.
 
 ## Otros endpoints existentes
 
+- `PUT /domicilios/{id}/asignar`: asigna o reasigna con JSON
+  `{"domiciliarioID": 49, "usuarioCambio": "operador"}`. Cualquier usuario con
+  acceso al módulo (`domicilios.puedeVer`) puede usarlo, sin exigir rol administrador
+  ni `puedeEditar`. El frontend debe habilitar asignar/reasignar con ese mismo
+  criterio. Se conservan las validaciones de empresa, sucursal, capacidad,
+  intento vigente y transiciones. `domiciliarioID: null` desasigna mediante el mismo
+  endpoint. Esta regla no modifica los permisos de resolución de novedades.
 - `PUT /domicilios/{id}/no-entregado`: JSON con `usuarioCambio`, `motivo` (mínimo
   4 caracteres), y opcionales `observaciones`, `reprogramarPara`.
 - `PUT /domicilios/{id}/devolver`: JSON con `usuarioCambio`; flujo anterior sin

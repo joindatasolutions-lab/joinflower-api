@@ -123,6 +123,46 @@ def test_endpoint_requires_edit_permission():
     assert response.status_code == 403
 
 
+@pytest.mark.parametrize("previous", [None, 48])
+def test_module_access_allows_assignment_and_reassignment(context, previous):
+    entrega, db, auth, transition, audit = context
+    entrega.domiciliarioID = previous
+    entrega.estadoEntregaID = 1 if previous is None else 2
+    auth.rol = "Pedidos"
+    auth.modulosActivosPlan = {"domicilios"}
+    auth.can = lambda module, action: action == "puedeVer"
+    db.query.return_value.filter.return_value.first.return_value = SimpleNamespace(
+        idDomiciliario=49, empresaID=3, sucursalID=1)
+    app = FastAPI()
+    app.include_router(router.router)
+    app.dependency_overrides[router.get_current_auth_context] = lambda: auth
+    app.dependency_overrides[router.get_db] = lambda: db
+    response = TestClient(app).put("/domicilios/10/asignar", json={
+        "usuarioCambio": "operador", "domiciliarioID": 49})
+    assert response.status_code == 200
+    assert entrega.domiciliarioID == 49
+    transition.assert_called_once()
+    audit.assert_called_once()
+    db.commit.assert_called_once()
+
+
+@pytest.mark.parametrize("active_plan,can_view", [(True, False), (False, True)])
+def test_assignment_denied_without_module_access(context, active_plan, can_view):
+    entrega, db, auth, transition, audit = context
+    auth.rol = "Pedidos"
+    auth.modulosActivosPlan = {"domicilios"} if active_plan else set()
+    auth.can = lambda *_: can_view
+    app = FastAPI()
+    app.include_router(router.router)
+    app.dependency_overrides[router.get_current_auth_context] = lambda: auth
+    app.dependency_overrides[router.get_db] = lambda: db
+    response = TestClient(app).put("/domicilios/10/asignar", json={
+        "usuarioCambio": "operador", "domiciliarioID": 49})
+    assert response.status_code == 403
+    db.commit.assert_not_called()
+    audit.assert_not_called()
+
+
 @pytest.mark.parametrize("accion,observaciones,expected", [
     ("devolver_disponibles", "Reasignar", 200),
     ("nuevo_intento", "Reintentar", 200),

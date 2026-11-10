@@ -2450,7 +2450,6 @@ def corregir_trazabilidad_pedido(
 @router.put(
     "/{entrega_id}/asignar",
     response_model=DomicilioActionResponse,
-    dependencies=[Depends(require_module_access("domicilios", "puedeEditar"))],
 )
 def asignar_domiciliario(
     entrega_id: int,
