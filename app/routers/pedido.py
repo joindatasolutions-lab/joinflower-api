@@ -2526,7 +2526,8 @@ def _factura_impresa_condition():
 def _pedido_list_statistics(summary_query, *, fecha_hoy: date | None = None):
     """Aggregate the full filtered period before pagination; retain daily KPIs."""
     inicio = datetime.combine(fecha_hoy or colombia_now_naive().date(), datetime.min.time())
-    hoy = and_(Pedido.fechaPedido >= inicio, Pedido.fechaPedido < inicio + timedelta(days=1))
+    fecha_operativa = _fecha_contable_expr()
+    hoy = and_(fecha_operativa >= inicio, fecha_operativa < inicio + timedelta(days=1))
     estado_sql = func.upper(func.trim(func.coalesce(EstadoPedido.nombreEstado, "")))
     approved = estado_sql.in_(["APROBADO", "PAGADO"])
     pending = estado_sql.in_(["CREADO", "PENDIENTE"])
@@ -2536,16 +2537,23 @@ def _pedido_list_statistics(summary_query, *, fecha_hoy: date | None = None):
     def count_if(condition):
         return func.coalesce(func.sum(case((condition, 1), else_=0)), 0)
 
+    total_venta = func.coalesce(
+        Pedido.totalNeto,
+        func.coalesce(Pedido.totalBruto, 0)
+        + func.coalesce(Pedido.totalIva, 0)
+        + func.coalesce(Pedido.costoDomicilio, 0),
+    )
+
     totals = summary_query.with_entities(
         func.count(Pedido.idPedido), count_if(invoice_pending),
         count_if(approved), count_if(pending), count_if(cancelled),
         func.coalesce(func.sum(case(
-            (and_(hoy, approved), func.coalesce(Pedido.totalBruto, 0) + func.coalesce(Pedido.totalIva, 0)),
+            (and_(hoy, approved), total_venta),
             else_=0,
         )), 0),
         count_if(and_(hoy, or_(approved, pending))),
         func.coalesce(func.sum(case(
-            (approved, func.coalesce(Pedido.totalBruto, 0) + func.coalesce(Pedido.totalIva, 0)),
+            (approved, total_venta),
             else_=0,
         )), 0),
         count_if(or_(approved, pending)),
@@ -2709,11 +2717,12 @@ def listar_pedidos(
             fecha_hasta=fecha_hasta_filter.date() if fecha_hasta_filter else None,
         )
     else:
+        fecha_operativa = _fecha_contable_expr()
         if fecha_desde_filter:
-            base = base.filter(Pedido.fechaPedido >= fecha_desde_filter)
+            base = base.filter(fecha_operativa >= fecha_desde_filter)
 
         if fecha_hasta_filter:
-            base = base.filter(Pedido.fechaPedido <= fecha_hasta_filter)
+            base = base.filter(fecha_operativa <= fecha_hasta_filter)
 
     if solo_tienda:
         base = base.filter(_store_pickup_filter_condition())
