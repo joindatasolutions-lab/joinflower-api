@@ -120,7 +120,7 @@ def load_efectivo_ventas(db: Session, *, empresa_id: int, sucursal_id: int, fech
                   ON ep.id_estado_pedido = p.estado_pedido_id
                 WHERE pm.empresa_id = :empresa_id
                   AND p.sucursal_id = :sucursal_id
-                  AND CAST(p.fecha_pedido AS DATE) = :fecha_operacion
+                  AND CAST(COALESCE(p.fecha_aprobacion, p.fecha_pedido) AS DATE) = :fecha_operacion
                   AND (
                                         COALESCE(mpc.codigo, '') ILIKE '%efectivo%'
                                         OR COALESCE(mpc.nombre, '') ILIKE '%efectivo%'
@@ -159,7 +159,7 @@ def load_efectivo_ventas(db: Session, *, empresa_id: int, sucursal_id: int, fech
                   ON ep.id_estado_pedido = p.estado_pedido_id
                 WHERE pa.empresa_id = :empresa_id
                   AND p.sucursal_id = :sucursal_id
-                  AND CAST(p.fecha_pedido AS DATE) = :fecha_operacion
+                  AND CAST(COALESCE(p.fecha_aprobacion, p.fecha_pedido) AS DATE) = :fecha_operacion
                   AND COALESCE(pa.metodo_pago, '') ILIKE '%efectivo%'
                   AND upper(COALESCE(ep.nombre_estado, '')) NOT IN ('CREADO', 'CANCELADO', 'RECHAZADO', 'ANULADO')
                   {legacy_filter}
@@ -195,7 +195,7 @@ def load_efectivo_ventas_range(
         rows = db.execute(
             text(
                 """
-                SELECT CAST(p.fecha_pedido AS DATE) AS fecha,
+                SELECT CAST(COALESCE(p.fecha_aprobacion, p.fecha_pedido) AS DATE) AS fecha,
                        COALESCE(SUM(pm.monto), 0) AS efectivo
                 FROM petalops.pago_metodo pm
                 JOIN petalops.metodo_pago_catalogo mpc
@@ -208,13 +208,13 @@ def load_efectivo_ventas_range(
                   ON ep.id_estado_pedido = p.estado_pedido_id
                 WHERE pm.empresa_id = :empresa_id
                   AND p.sucursal_id = :sucursal_id
-                  AND CAST(p.fecha_pedido AS DATE) BETWEEN :fecha_desde AND :fecha_hasta
+                  AND CAST(COALESCE(p.fecha_aprobacion, p.fecha_pedido) AS DATE) BETWEEN :fecha_desde AND :fecha_hasta
                   AND (
                     COALESCE(mpc.codigo, '') ILIKE '%efectivo%'
                     OR COALESCE(mpc.nombre, '') ILIKE '%efectivo%'
                   )
                   AND upper(COALESCE(ep.nombre_estado, '')) NOT IN ('CREADO', 'CANCELADO', 'RECHAZADO', 'ANULADO')
-                GROUP BY CAST(p.fecha_pedido AS DATE)
+                GROUP BY CAST(COALESCE(p.fecha_aprobacion, p.fecha_pedido) AS DATE)
                 """
             ),
             {
@@ -241,7 +241,7 @@ def load_efectivo_ventas_range(
         rows = db.execute(
             text(
                 f"""
-                SELECT CAST(p.fecha_pedido AS DATE) AS fecha,
+                SELECT CAST(COALESCE(p.fecha_aprobacion, p.fecha_pedido) AS DATE) AS fecha,
                        COALESCE(SUM(pa.monto), 0) AS efectivo
                 FROM petalops.pago pa
                 JOIN petalops.pedido p
@@ -251,11 +251,11 @@ def load_efectivo_ventas_range(
                   ON ep.id_estado_pedido = p.estado_pedido_id
                 WHERE pa.empresa_id = :empresa_id
                   AND p.sucursal_id = :sucursal_id
-                  AND CAST(p.fecha_pedido AS DATE) BETWEEN :fecha_desde AND :fecha_hasta
+                  AND CAST(COALESCE(p.fecha_aprobacion, p.fecha_pedido) AS DATE) BETWEEN :fecha_desde AND :fecha_hasta
                   AND COALESCE(pa.metodo_pago, '') ILIKE '%efectivo%'
                   AND upper(COALESCE(ep.nombre_estado, '')) NOT IN ('CREADO', 'CANCELADO', 'RECHAZADO', 'ANULADO')
                   {legacy_filter}
-                GROUP BY CAST(p.fecha_pedido AS DATE)
+                GROUP BY CAST(COALESCE(p.fecha_aprobacion, p.fecha_pedido) AS DATE)
                 """
             ),
             {
@@ -464,12 +464,12 @@ def upsert_caja(
 
 
 def refresh_caja_por_pedido(db: Session, *, pedido, usuario_id: int | None = None) -> None:
-    if not pedido or not getattr(pedido, "fechaPedido", None):
+    if not pedido or not (getattr(pedido, "fechaAprobacion", None) or getattr(pedido, "fechaPedido", None)):
         return
 
     empresa_id = int(pedido.empresaID)
     sucursal_id = int(pedido.sucursalID)
-    fecha_operacion = pedido.fechaPedido.date()
+    fecha_operacion = (getattr(pedido, "fechaAprobacion", None) or pedido.fechaPedido).date()
     efectivo = load_efectivo_ventas(
         db,
         empresa_id=empresa_id,

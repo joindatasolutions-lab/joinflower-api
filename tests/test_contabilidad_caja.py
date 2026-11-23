@@ -713,6 +713,8 @@ def test_cash_query_matches_custom_cash_method_names():
 
     assert "ILIKE '%efectivo%'" in db.cash_sum_sql
     assert "ILIKE '%efectivo%'" in db.legacy_cash_sum_sql
+    assert "COALESCE(p.fecha_aprobacion, p.fecha_pedido)" in db.cash_sum_sql
+    assert "COALESCE(p.fecha_aprobacion, p.fecha_pedido)" in db.legacy_cash_sum_sql
     assert "NOT EXISTS" in db.legacy_cash_sum_sql
     assert total == Decimal("5000")
 

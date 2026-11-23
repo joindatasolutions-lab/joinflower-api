@@ -131,6 +131,15 @@ def _fecha_pedido_str(value: datetime | None) -> str | None:
     return value.date().isoformat()
 
 
+def _fecha_contable_pedido(pedido: Pedido) -> datetime | None:
+    """Preserva el histórico y reconoce ventas nuevas al aprobarse."""
+    return getattr(pedido, "fechaAprobacion", None) or pedido.fechaPedido
+
+
+def _fecha_contable_expr():
+    return func.coalesce(Pedido.fechaAprobacion, Pedido.fechaPedido)
+
+
 def _hora_pedido_str(value: datetime | None) -> str | None:
     value = as_colombia_naive_datetime(value)
     if not value:
@@ -4590,20 +4599,21 @@ def resumen_contabilidad(
     assert_same_empresa(auth, int(empresa_id))
     assert_sucursal_empresa(db, empresa_id, sucursal_id)
     estados_contables = ["APROBADO", "PAGADO", "CANCELADO", "RECHAZADO"]
+    fecha_contable = _fecha_contable_expr()
     order_query = (
         db.query(Pedido, EstadoPedido)
         .join(EstadoPedido, EstadoPedido.idEstadoPedido == Pedido.estadoPedidoID)
         .filter(
             Pedido.empresaID == int(empresa_id),
-            Pedido.fechaPedido >= datetime.combine(fecha_desde, datetime.min.time()),
-            Pedido.fechaPedido <= datetime.combine(fecha_hasta, datetime.max.time()),
+            fecha_contable >= datetime.combine(fecha_desde, datetime.min.time()),
+            fecha_contable <= datetime.combine(fecha_hasta, datetime.max.time()),
             func.upper(EstadoPedido.nombreEstado).in_(estados_contables),
         )
     )
     if sucursal_id is not None:
         order_query = order_query.filter(Pedido.sucursalID == int(sucursal_id))
 
-    order_rows = order_query.order_by(Pedido.fechaPedido.asc(), Pedido.idPedido.asc()).all()
+    order_rows = order_query.order_by(fecha_contable.asc(), Pedido.idPedido.asc()).all()
     pedido_ids = [int(pedido.idPedido) for pedido, _ in order_rows]
     if not pedido_ids:
         return {"orderRows": [], "arrangementRows": [], "paymentAccountRows": [], "accountingDetailRows": []}
@@ -4675,7 +4685,7 @@ def resumen_contabilidad(
 
     for pedido, estado in order_rows:
         pedido_id = int(pedido.idPedido)
-        fecha_key = _fecha_pedido_str(pedido.fechaPedido) or "Sin fecha"
+        fecha_key = _fecha_pedido_str(_fecha_contable_pedido(pedido)) or "Sin fecha"
         pago_resumen = pagos_por_pedido.get(pedido_id, {})
         estado_nombre = str(estado.nombreEstado if estado else "SIN_ESTADO").strip().upper()
         es_cancelado = estado_nombre in {"CANCELADO", "RECHAZADO"}
@@ -4871,7 +4881,7 @@ def _build_ventas_diario_rows(
             continue
 
         pedido_id = int(pedido.idPedido)
-        fecha_key = _fecha_pedido_str(pedido.fechaPedido) or "Sin fecha"
+        fecha_key = _fecha_pedido_str(_fecha_contable_pedido(pedido)) or "Sin fecha"
         pago_resumen = pagos_por_pedido.get(pedido_id, {})
 
         total_arreglos = (
@@ -4953,20 +4963,21 @@ def resumen_ventas_diario(
     if fecha_desde > fecha_hasta:
         raise HTTPException(status_code=400, detail="fechaDesde no puede ser mayor que fechaHasta")
 
+    fecha_contable = _fecha_contable_expr()
     order_query = (
         db.query(Pedido, EstadoPedido)
         .join(EstadoPedido, EstadoPedido.idEstadoPedido == Pedido.estadoPedidoID)
         .filter(
             Pedido.empresaID == int(empresa_id),
-            Pedido.fechaPedido >= datetime.combine(fecha_desde, datetime.min.time()),
-            Pedido.fechaPedido < datetime.combine(fecha_hasta, datetime.min.time()) + timedelta(days=1),
+            fecha_contable >= datetime.combine(fecha_desde, datetime.min.time()),
+            fecha_contable < datetime.combine(fecha_hasta, datetime.min.time()) + timedelta(days=1),
             func.upper(EstadoPedido.nombreEstado) == "APROBADO",
         )
     )
     if sucursal_id is not None:
         order_query = order_query.filter(Pedido.sucursalID == int(sucursal_id))
 
-    order_rows = order_query.order_by(Pedido.fechaPedido.asc(), Pedido.idPedido.asc()).all()
+    order_rows = order_query.order_by(fecha_contable.asc(), Pedido.idPedido.asc()).all()
     pedido_ids = [int(pedido.idPedido) for pedido, _ in order_rows]
     pagos_por_pedido = (
         _load_pago_resumen_batch(db, empresa_id=int(empresa_id), pedido_ids=pedido_ids)
@@ -5037,7 +5048,9 @@ def aprobar_pedido(pedido_id: int, db: Session = Depends(get_db), auth=Depends(g
 
     pedido.estadoPedidoID = estado_aprobado.idEstadoPedido
     pedido.motivoRechazo = None
-    pedido.updatedAt = colombia_now_naive()
+    fecha_aprobacion = colombia_now_naive()
+    pedido.fechaAprobacion = fecha_aprobacion
+    pedido.updatedAt = fecha_aprobacion
 
     _validar_cupos_inventario_pedido(db, pedido)
 
@@ -5063,6 +5076,12 @@ def aprobar_pedido(pedido_id: int, db: Session = Depends(get_db), auth=Depends(g
         db,
         empresa_id=int(pedido.empresaID),
         pedido_id=int(pedido.idPedido),
+    )
+
+    caja_service.refresh_caja_por_pedido(
+        db,
+        pedido=pedido,
+        usuario_id=(int(getattr(auth, "userID", 0)) if getattr(auth, "userID", None) is not None else None),
     )
 
     pedido.version = int(pedido.version or 1) + 1
@@ -5780,6 +5799,7 @@ def crear_pedido_venta_rapida(request: Request, data: PedidoVentaRapidaRequest, 
             codigoPedido=codigo_pedido,
             clienteID=int(cliente.idCliente),
             fechaPedido=now,
+            fechaAprobacion=now,
             estadoPedidoID=int(estado_aprobado.idEstadoPedido),
             totalBruto=total_bruto,
             totalIva=Decimal("0.00"),
@@ -6428,6 +6448,7 @@ def cambiar_estado(
     cancelacion_operativa = None
     producciones_estado_5 = 0
     if str(estado_destino.nombreEstado or "").strip().upper() in {"APROBADO", "PAGADO"}:
+        pedido.fechaAprobacion = colombia_now_naive()
         if int(pedido.numeroPedido or 0) <= 0 or not str(pedido.codigoPedido or "").strip():
             numero_pedido, codigo_pedido = generar_numeracion_pedido(
                 db=db,
@@ -6467,6 +6488,11 @@ def cambiar_estado(
             db,
             empresa_id=int(pedido.empresaID),
             pedido_id=int(pedido.idPedido),
+        )
+        caja_service.refresh_caja_por_pedido(
+            db,
+            pedido=pedido,
+            usuario_id=(int(getattr(auth, "userID", 0)) if getattr(auth, "userID", None) is not None else None),
         )
     elif str(estado_destino.nombreEstado or "").strip().upper() in {"CANCELADO", "RECHAZADO"}:
         cancelacion_operativa = _sincronizar_cancelacion_operativa_desde_pedido(
