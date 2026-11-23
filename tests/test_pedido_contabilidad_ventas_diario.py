@@ -99,3 +99,19 @@ def test_ventas_diario_uses_approval_date_and_preserves_legacy_creation_date():
         ("2026-11-22", 258000.0),
         ("2026-11-23", 143000.0),
     ]
+
+
+def test_ventas_diario_returns_zero_totals_for_day_without_approved_orders():
+    result = _build_ventas_diario_rows([], {})
+
+    assert result["orderRows"] == []
+    assert result["totals"] == {
+        "fecha": "Totales",
+        "cantidadPedidos": 0,
+        "totalArreglos": 0.0,
+        "totalDomicilios": 0.0,
+        "totalRecargos": 0.0,
+        "totalDescuentos": 0.0,
+        "totalSaldoFavor": 0.0,
+        "totalVenta": 0.0,
+    }

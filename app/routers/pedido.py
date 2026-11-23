@@ -4938,12 +4938,12 @@ def _build_ventas_diario_rows(
     totals = {
         "fecha": "Totales",
         "cantidadPedidos": sum(int(item["cantidadPedidos"]) for item in order_rows_payload),
-        "totalArreglos": float(sum(Decimal(str(item["totalArreglos"])) for item in order_rows_payload).quantize(Decimal("0.01"))),
-        "totalDomicilios": float(sum(Decimal(str(item["totalDomicilios"])) for item in order_rows_payload).quantize(Decimal("0.01"))),
-        "totalRecargos": float(sum(Decimal(str(item["totalRecargos"])) for item in order_rows_payload).quantize(Decimal("0.01"))),
-        "totalDescuentos": float(sum(Decimal(str(item["totalDescuentos"])) for item in order_rows_payload).quantize(Decimal("0.01"))),
-        "totalSaldoFavor": float(sum(Decimal(str(item["totalSaldoFavor"])) for item in order_rows_payload).quantize(Decimal("0.01"))),
-        "totalVenta": float(sum(Decimal(str(item["totalVenta"])) for item in order_rows_payload).quantize(Decimal("0.01"))),
+        "totalArreglos": float(sum((Decimal(str(item["totalArreglos"])) for item in order_rows_payload), Decimal("0.00")).quantize(Decimal("0.01"))),
+        "totalDomicilios": float(sum((Decimal(str(item["totalDomicilios"])) for item in order_rows_payload), Decimal("0.00")).quantize(Decimal("0.01"))),
+        "totalRecargos": float(sum((Decimal(str(item["totalRecargos"])) for item in order_rows_payload), Decimal("0.00")).quantize(Decimal("0.01"))),
+        "totalDescuentos": float(sum((Decimal(str(item["totalDescuentos"])) for item in order_rows_payload), Decimal("0.00")).quantize(Decimal("0.01"))),
+        "totalSaldoFavor": float(sum((Decimal(str(item["totalSaldoFavor"])) for item in order_rows_payload), Decimal("0.00")).quantize(Decimal("0.01"))),
+        "totalVenta": float(sum((Decimal(str(item["totalVenta"])) for item in order_rows_payload), Decimal("0.00")).quantize(Decimal("0.01"))),
     }
     return {"orderRows": order_rows_payload, "totals": totals}
 
