@@ -87,6 +87,10 @@ habilitadas por sus permisos.
 | 2026-11-06 | Edicion de datos del cliente desde el detalle de Pedidos | `6f53f3d` | `2d04570` | Sin cambios | Usuarios con el modulo `pedidos` pueden editar nombre y telefono; usuarios sin el modulo permanecen bloqueados |
 | 2026-11-06 | Cancelacion de pedidos por usuarios del modulo Pedidos | Sin cambio funcional | `4e71fea` | Sin cambios | Cancelacion habilitada para `CREADO`, `PENDIENTE` y `APROBADO`; estados finales y usuarios sin Pedidos permanecen bloqueados |
 | 2026-11-06 | Catalogos y proveedores de Inventario | Mismo commit | `eaa2374` | Sin cambios | Canasto corregido; colores ampliados; edicion, busqueda y vista compacta de proveedores corregidas |
+| 2026-11-11 | Edicion y eliminacion de gastos de Caja | `c1e8087` | `b63c2bb` | Sin cambios | Operaciones aisladas por tenant/sucursal y recalculo transaccional de caja |
+| 2026-11-11 | Cierre de Caja sin arqueo fisico | `1244a0d` | `bb7e4db` | Sin cambios | Conserva `total_contado` en `NULL`, persiste caja menor y calcula nueva base con el efectivo esperado |
+| 2026-11-11 | Sincronizacion de efectivo en historial de Caja | `b109abb` | Sin cambio | Sin cambios | Recalcula por periodo desde pagos reales, aislado por empresa y sucursal, evitando cierres visibles con efectivo obsoleto |
+| 2026-11-11 | Importacion masiva de Inventario desde Excel | `ed25a18` | `10dfe68` | Sin cambios | Columnas flexibles, vista previa, control de duplicados y proveedores por tenant |
 
 ## Pedidos: Edicion De Datos Del Cliente
 
@@ -147,6 +151,25 @@ El frontend filtra la tabla de proveedores con el buscador general sin reducir
 la lista utilizada por los selectores de otras categorias. La tabla y el modal
 usan estilos compactos y mantienen una columna en pantallas pequenas.
 
+## Inventario: Importacion Desde Excel
+
+Las categorias Flores, Bases, Materiales y Adicionales permiten importar desde
+el menu `Acciones` usando archivos `.xlsx` o `.xls`. La categoria de destino es
+el submenu activo; no se confia en una categoria escrita dentro del archivo.
+
+El lector reconoce encabezados aunque cambien mayusculas, minusculas, tildes,
+espacios o variantes conocidas como `PROVEDOR`. Los campos se mapean a las
+columnas existentes de `insumo` e `inventario`; no se crean tablas ni columnas.
+Antes de guardar se muestra una vista previa y se separan filas invalidas.
+
+El endpoint `POST /inventario/importar` exige permiso `puedeCrear`, valida el
+`empresaID` autenticado y usa la sucursal de la sesion. Los codigos se comparan
+sin distinguir mayusculas, tildes o separadores. Codigos repetidos dentro del
+archivo o existentes en el tenant se omiten y se reportan por fila. Los
+proveedores se reutilizan por nombre normalizado y, cuando no existen, se crean
+para el mismo tenant. La carga valida todo el lote y realiza una unica
+transaccion para evitar inventarios parciales por fallos tecnicos.
+
 ## Contabilidad: Arqueo De Caja
 
 El cierre separa el dinero esperado del dinero fisicamente contado:
@@ -154,10 +177,14 @@ El cierre separa el dinero esperado del dinero fisicamente contado:
 - efectivo esperado: `base + ventas en efectivo - gastos`;
 - sobrante: `max(total contado - efectivo esperado, 0)`;
 - faltante: `max(efectivo esperado - total contado, 0)`;
-- nueva base: `total contado - guardado`.
+- nueva base con arqueo: `total contado - guardado`;
+- nueva base sin arqueo: `efectivo esperado - guardado`.
 
 El backend recalcula todos los valores derivados y rechaza gastos superiores al
-efectivo disponible o montos guardados superiores al conteo fisico. Un faltante
+efectivo disponible o montos guardados superiores al efectivo disponible para
+el cierre. Cuando no se realiza arqueo, `total_contado` permanece en `NULL`,
+sobrante y faltante quedan en cero, y la caja menor se persiste sin inventar un
+conteo fisico. Un faltante
 se registra como diferencia de arqueo y nunca se propaga como base negativa del
 dia siguiente. Los cierres anteriores conservan `total_contado` en `NULL` para
 no inventar arqueos historicos. La especificacion completa esta en
@@ -165,8 +192,13 @@ no inventar arqueos historicos. La especificacion completa esta en
 `sql/alter_contabilidad_caja_arqueo.sql`.
 
 Los gastos pagados en efectivo se registran en `petalops.caja_gasto`, aislados
-por empresa y sucursal. Su creacion recalcula dentro de la misma transaccion el
-total de gastos, efectivo esperado, diferencias y nueva base. El nombre visible
+por empresa y sucursal. Su creacion, edicion o eliminacion recalcula dentro de
+la misma transaccion el total de gastos, efectivo esperado, diferencias y nueva
+base. Los contratos vigentes son `POST /contabilidad/caja/gastos`,
+`PUT /contabilidad/caja/gastos/{gasto_id}` y
+`DELETE /contabilidad/caja/gastos/{gasto_id}`. Las mutaciones exigen permiso de
+edicion de Contabilidad y no permiten mover un gasto a otra fecha, empresa o
+sucursal. El nombre visible
 `Caja menor` conserva internamente la columna `caja.guardado` para mantener
 compatibilidad con cierres y contratos anteriores. La migracion se encuentra en
 `sql/alter_contabilidad_caja_gastos.sql`.

@@ -26,20 +26,24 @@ def calculate_cierre(
     total_gastos: Decimal,
     total_contado: Decimal | None,
     monto_guardado: Decimal,
-) -> tuple[Decimal, Decimal, Decimal, Decimal, Decimal]:
+) -> tuple[Decimal, Decimal | None, Decimal, Decimal, Decimal]:
     total_efectivo = base_inicial + efectivo_ventas - total_gastos
     if total_efectivo < 0:
         raise ValueError("gastos_exceden_disponible")
 
-    conteo = total_efectivo if total_contado is None else total_contado
-    if monto_guardado > conteo:
+    efectivo_disponible = total_efectivo if total_contado is None else total_contado
+    if monto_guardado > efectivo_disponible:
         raise ValueError("guardado_excede_contado")
 
-    diferencia = conteo - total_efectivo
-    sobrante = max(diferencia, Decimal("0"))
-    faltante = max(-diferencia, Decimal("0"))
-    nueva_base = conteo - monto_guardado
-    return total_efectivo, conteo, sobrante, faltante, nueva_base
+    if total_contado is None:
+        sobrante = Decimal("0")
+        faltante = Decimal("0")
+    else:
+        diferencia = total_contado - total_efectivo
+        sobrante = max(diferencia, Decimal("0"))
+        faltante = max(-diferencia, Decimal("0"))
+    nueva_base = efectivo_disponible - monto_guardado
+    return total_efectivo, total_contado, sobrante, faltante, nueva_base
 
 
 def relation_exists(db: Session, relation_name: str) -> bool:
@@ -116,7 +120,7 @@ def load_efectivo_ventas(db: Session, *, empresa_id: int, sucursal_id: int, fech
                   ON ep.id_estado_pedido = p.estado_pedido_id
                 WHERE pm.empresa_id = :empresa_id
                   AND p.sucursal_id = :sucursal_id
-                  AND CAST(p.fecha_pedido AS DATE) = :fecha_operacion
+                  AND CAST(COALESCE(p.fecha_aprobacion, p.fecha_pedido) AS DATE) = :fecha_operacion
                   AND (
                                         COALESCE(mpc.codigo, '') ILIKE '%efectivo%'
                                         OR COALESCE(mpc.nombre, '') ILIKE '%efectivo%'
@@ -155,7 +159,7 @@ def load_efectivo_ventas(db: Session, *, empresa_id: int, sucursal_id: int, fech
                   ON ep.id_estado_pedido = p.estado_pedido_id
                 WHERE pa.empresa_id = :empresa_id
                   AND p.sucursal_id = :sucursal_id
-                  AND CAST(p.fecha_pedido AS DATE) = :fecha_operacion
+                  AND CAST(COALESCE(p.fecha_aprobacion, p.fecha_pedido) AS DATE) = :fecha_operacion
                   AND COALESCE(pa.metodo_pago, '') ILIKE '%efectivo%'
                   AND upper(COALESCE(ep.nombre_estado, '')) NOT IN ('CREADO', 'CANCELADO', 'RECHAZADO', 'ANULADO')
                   {legacy_filter}
@@ -170,6 +174,101 @@ def load_efectivo_ventas(db: Session, *, empresa_id: int, sucursal_id: int, fech
         total += money(row[0] if row else 0)
 
     return total
+
+
+def load_efectivo_ventas_range(
+    db: Session,
+    *,
+    empresa_id: int,
+    sucursal_id: int,
+    fecha_desde: date,
+    fecha_hasta: date,
+) -> dict[date, Decimal]:
+    totals: dict[date, Decimal] = {}
+    has_phase2_amounts = (
+        relation_exists(db, "pago_metodo")
+        and relation_exists(db, "metodo_pago_catalogo")
+        and column_exists(db, "pago_metodo", "monto")
+    )
+
+    if has_phase2_amounts:
+        rows = db.execute(
+            text(
+                """
+                SELECT CAST(COALESCE(p.fecha_aprobacion, p.fecha_pedido) AS DATE) AS fecha,
+                       COALESCE(SUM(pm.monto), 0) AS efectivo
+                FROM petalops.pago_metodo pm
+                JOIN petalops.metodo_pago_catalogo mpc
+                  ON mpc.id_metodo_pago = pm.metodo_pago_id
+                 AND mpc.empresa_id = pm.empresa_id
+                JOIN petalops.pedido p
+                  ON p.id_pedido = pm.pedido_id
+                 AND p.empresa_id = pm.empresa_id
+                LEFT JOIN petalops.estado_pedido ep
+                  ON ep.id_estado_pedido = p.estado_pedido_id
+                WHERE pm.empresa_id = :empresa_id
+                  AND p.sucursal_id = :sucursal_id
+                  AND CAST(COALESCE(p.fecha_aprobacion, p.fecha_pedido) AS DATE) BETWEEN :fecha_desde AND :fecha_hasta
+                  AND (
+                    COALESCE(mpc.codigo, '') ILIKE '%efectivo%'
+                    OR COALESCE(mpc.nombre, '') ILIKE '%efectivo%'
+                  )
+                  AND upper(COALESCE(ep.nombre_estado, '')) NOT IN ('CREADO', 'CANCELADO', 'RECHAZADO', 'ANULADO')
+                GROUP BY CAST(COALESCE(p.fecha_aprobacion, p.fecha_pedido) AS DATE)
+                """
+            ),
+            {
+                "empresa_id": int(empresa_id),
+                "sucursal_id": int(sucursal_id),
+                "fecha_desde": fecha_desde,
+                "fecha_hasta": fecha_hasta,
+            },
+        ).mappings().all()
+        for row in rows:
+            totals[row["fecha"]] = totals.get(row["fecha"], Decimal("0")) + money(row["efectivo"])
+
+    if relation_exists(db, "pago"):
+        legacy_filter = ""
+        if has_phase2_amounts:
+            legacy_filter = """
+                  AND NOT EXISTS (
+                    SELECT 1
+                    FROM petalops.pago_metodo pm
+                    WHERE pm.empresa_id = pa.empresa_id
+                      AND pm.pedido_id = pa.pedido_id
+                  )
+            """
+        rows = db.execute(
+            text(
+                f"""
+                SELECT CAST(COALESCE(p.fecha_aprobacion, p.fecha_pedido) AS DATE) AS fecha,
+                       COALESCE(SUM(pa.monto), 0) AS efectivo
+                FROM petalops.pago pa
+                JOIN petalops.pedido p
+                  ON p.id_pedido = pa.pedido_id
+                 AND p.empresa_id = pa.empresa_id
+                LEFT JOIN petalops.estado_pedido ep
+                  ON ep.id_estado_pedido = p.estado_pedido_id
+                WHERE pa.empresa_id = :empresa_id
+                  AND p.sucursal_id = :sucursal_id
+                  AND CAST(COALESCE(p.fecha_aprobacion, p.fecha_pedido) AS DATE) BETWEEN :fecha_desde AND :fecha_hasta
+                  AND COALESCE(pa.metodo_pago, '') ILIKE '%efectivo%'
+                  AND upper(COALESCE(ep.nombre_estado, '')) NOT IN ('CREADO', 'CANCELADO', 'RECHAZADO', 'ANULADO')
+                  {legacy_filter}
+                GROUP BY CAST(COALESCE(p.fecha_aprobacion, p.fecha_pedido) AS DATE)
+                """
+            ),
+            {
+                "empresa_id": int(empresa_id),
+                "sucursal_id": int(sucursal_id),
+                "fecha_desde": fecha_desde,
+                "fecha_hasta": fecha_hasta,
+            },
+        ).mappings().all()
+        for row in rows:
+            totals[row["fecha"]] = totals.get(row["fecha"], Decimal("0")) + money(row["efectivo"])
+
+    return totals
 
 
 def load_base_anterior(db: Session, *, empresa_id: int, sucursal_id: int, fecha_operacion: date) -> Decimal:
@@ -365,12 +464,12 @@ def upsert_caja(
 
 
 def refresh_caja_por_pedido(db: Session, *, pedido, usuario_id: int | None = None) -> None:
-    if not pedido or not getattr(pedido, "fechaPedido", None):
+    if not pedido or not (getattr(pedido, "fechaAprobacion", None) or getattr(pedido, "fechaPedido", None)):
         return
 
     empresa_id = int(pedido.empresaID)
     sucursal_id = int(pedido.sucursalID)
-    fecha_operacion = pedido.fechaPedido.date()
+    fecha_operacion = (getattr(pedido, "fechaAprobacion", None) or pedido.fechaPedido).date()
     efectivo = load_efectivo_ventas(
         db,
         empresa_id=empresa_id,

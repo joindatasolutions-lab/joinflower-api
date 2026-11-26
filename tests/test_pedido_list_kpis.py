@@ -16,6 +16,7 @@ def test_statistics_use_colombia_day_and_all_filtered_orders(db, monkeypatch):
     orders[0].fechaPedido = datetime(2026, 9, 1, 23, 59, 59)
     orders[1].fechaPedido = datetime(2026, 9, 2, 0)
     orders[1].totalIva = Decimal("19")
+    orders[1].totalNeto = Decimal("119")
     orders[2].fechaPedido = datetime(2026, 9, 2, 23, 59, 59)
     orders[2].estadoPedidoID = 2
     orders[3].fechaPedido = datetime(2026, 9, 3, 0)
@@ -41,6 +42,25 @@ def test_statistics_use_colombia_day_and_all_filtered_orders(db, monkeypatch):
     assert kpis.ventaHoy == kpis.pedidosHoy == 0
     assert kpis.ventaPeriodo == 100
     assert kpis.pedidosPeriodo == 1
+
+
+def test_statistics_uses_approval_date_and_full_order_total(db, monkeypatch):
+    monkeypatch.setattr(router, "_factura_impresa_condition", lambda: literal(False))
+    order = db.query(Pedido).filter(Pedido.empresaID == 1).order_by(Pedido.idPedido).first()
+    order.fechaPedido = datetime(2026, 11, 22, 18, 0)
+    order.fechaAprobacion = datetime(2026, 11, 23, 8, 0)
+    order.totalBruto = Decimal("100")
+    order.totalIva = Decimal("19")
+    order.costoDomicilio = Decimal("10")
+    order.totalNeto = Decimal("129")
+    db.flush()
+
+    query = db.query(Pedido).outerjoin(EstadoPedido).filter(Pedido.idPedido == order.idPedido)
+    _, kpis, _ = router._pedido_list_statistics(query, fecha_hoy=date(2026, 11, 23))
+
+    assert kpis.ventaHoy == 129
+    assert kpis.ventaPeriodo == 129
+    assert kpis.pedidosHoy == 1
 
 
 @pytest.mark.parametrize("total, allowed", [(100, True), (99, False), (0, False)])

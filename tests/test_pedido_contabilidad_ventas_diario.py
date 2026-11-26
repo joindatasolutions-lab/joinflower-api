@@ -14,10 +14,12 @@ def _pedido(
     total_bruto,
     total_iva=0,
     costo_domicilio=0,
+    fecha_aprobacion=None,
 ):
     pedido = SimpleNamespace(
         idPedido=pedido_id,
         fechaPedido=fecha,
+        fechaAprobacion=fecha_aprobacion,
         totalBruto=Decimal(str(total_bruto)),
         totalIva=Decimal(str(total_iva)),
         costoDomicilio=Decimal(str(costo_domicilio)),
@@ -72,3 +74,44 @@ def test_ventas_diario_registers_legacy_and_canonical_paths():
 
     assert "/contabilidad/ventas-diario" in paths
     assert "/pedidos/contabilidad/ventas-diario" in paths
+
+
+def test_ventas_diario_uses_approval_date_and_preserves_legacy_creation_date():
+    rows = [
+        _pedido(
+            1,
+            datetime(2026, 11, 22, 17, 31),
+            "APROBADO",
+            total_bruto=143000,
+            fecha_aprobacion=datetime(2026, 11, 23, 8, 52),
+        ),
+        _pedido(
+            2,
+            datetime(2026, 11, 22, 11, 38),
+            "APROBADO",
+            total_bruto=258000,
+        ),
+    ]
+
+    result = _build_ventas_diario_rows(rows, {})
+
+    assert [(row["fecha"], row["totalVenta"]) for row in result["orderRows"]] == [
+        ("2026-11-22", 258000.0),
+        ("2026-11-23", 143000.0),
+    ]
+
+
+def test_ventas_diario_returns_zero_totals_for_day_without_approved_orders():
+    result = _build_ventas_diario_rows([], {})
+
+    assert result["orderRows"] == []
+    assert result["totals"] == {
+        "fecha": "Totales",
+        "cantidadPedidos": 0,
+        "totalArreglos": 0.0,
+        "totalDomicilios": 0.0,
+        "totalRecargos": 0.0,
+        "totalDescuentos": 0.0,
+        "totalSaldoFavor": 0.0,
+        "totalVenta": 0.0,
+    }
