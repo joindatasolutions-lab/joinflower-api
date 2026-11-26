@@ -111,16 +111,20 @@ def test_equal_timestamp_resolution_and_unrelated_change():
     assert router._novedad_audit_summary(events, SimpleNamespace())["resueltaPor"] == "admin"
 
 
-def test_endpoint_requires_edit_permission():
+@pytest.mark.parametrize("allowed", [False, True])
+def test_endpoint_requires_module_access(monkeypatch, allowed):
     app = FastAPI()
     app.include_router(router.router)
     auth = SimpleNamespace(empresaID=3, rol="Domiciliario", esGlobalJoin=False,
-                           modulosActivosPlan={"domicilios"}, can=lambda module, action: action == "puedeVer")
+                           modulosActivosPlan={"domicilios"}, can=lambda module, action: allowed and action == "puedeVer")
     app.dependency_overrides[router.get_current_auth_context] = lambda: auth
     app.dependency_overrides[router.get_db] = lambda: Mock()
+    operation = Mock(return_value={"status": "ok", "idEntrega": 10, "estado": "Pendiente"})
+    monkeypatch.setattr(router, "_resolver_novedad_operativa", operation)
     response = TestClient(app).put("/domicilios/10/resolver-novedad", data={
         "usuarioCambio": "otro", "accion": "devolver_disponibles", "observaciones": "Reasignar"})
-    assert response.status_code == 403
+    assert response.status_code == (200 if allowed else 403)
+    assert operation.call_count == int(allowed)
 
 
 @pytest.mark.parametrize("previous", [None, 48])

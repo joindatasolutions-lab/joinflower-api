@@ -203,7 +203,12 @@ def _assert_auth_domiciliario(db: Session, auth) -> int:
 
 
 def _actor_can_override_delivery(auth) -> bool:
-    return is_super_admin_context(auth) or is_empresa_admin_context(auth)
+    if is_super_admin_context(auth) or is_empresa_admin_context(auth):
+        return True
+    return (
+        "domicilios" in getattr(auth, "modulosActivosPlan", set())
+        and auth.can("domicilios", "puedeVer")
+    )
 
 
 def _assert_role_domiciliario(auth):
@@ -1628,7 +1633,7 @@ def _assert_admin_can_manage_domiciliarios(auth):
     if not _actor_can_override_delivery(auth):
         raise _err(
             "DOMICILIARIO_ADMIN_REQUIRED",
-            "Solo un administrador puede editar domiciliarios",
+            "Se requiere acceso al modulo Domicilios para editar domiciliarios",
             status_code=403,
         )
 
@@ -1637,7 +1642,7 @@ def _assert_admin_can_correct_trazabilidad(auth):
     if not _actor_can_override_delivery(auth):
         raise _err(
             "DOMICILIO_TRAZABILIDAD_ADMIN_REQUIRED",
-            "Solo un administrador puede corregir la trazabilidad de domicilio",
+            "Se requiere acceso al modulo Domicilios para corregir la trazabilidad",
             status_code=403,
         )
 
@@ -1958,7 +1963,7 @@ def listar_domiciliarios(
 @router.post(
     "/domiciliarios",
     response_model=DomiciliarioCreateResponse,
-    dependencies=[Depends(require_module_access("domicilios", "puedeEditar"))],
+    dependencies=[Depends(require_module_access("domicilios", "puedeVer"))],
 )
 def crear_domiciliario(
     payload: DomiciliarioCreateRequest,
@@ -2037,7 +2042,7 @@ def crear_domiciliario(
 @router.put(
     "/domiciliarios/{domiciliario_id}",
     response_model=DomiciliarioItem,
-    dependencies=[Depends(require_module_access("domicilios", "puedeEditar"))],
+    dependencies=[Depends(require_module_access("domicilios", "puedeVer"))],
 )
 def actualizar_domiciliario(
     domiciliario_id: int,
@@ -2140,7 +2145,7 @@ def actualizar_domiciliario(
 @router.delete(
     "/domiciliarios/{domiciliario_id}",
     response_model=DomiciliarioDeleteResponse,
-    dependencies=[Depends(require_module_access("domicilios", "puedeEditar"))],
+    dependencies=[Depends(require_module_access("domicilios", "puedeVer"))],
 )
 def eliminar_domiciliario(
     domiciliario_id: int,
@@ -2295,7 +2300,7 @@ def listar_admin(
 @router.patch(
     "/pedidos/{pedido_id}/trazabilidad",
     response_model=DomicilioTrazabilidadCorreccionResponse,
-    dependencies=[Depends(require_module_access("domicilios", "puedeEditar"))],
+    dependencies=[Depends(require_module_access("domicilios", "puedeVer"))],
 )
 def corregir_trazabilidad_pedido(
     pedido_id: int,
@@ -2538,7 +2543,7 @@ def asignar_domiciliario(
 @router.put(
     "/{entrega_id}/tomar",
     response_model=DomicilioActionResponse,
-    dependencies=[Depends(require_module_access("domicilios", "puedeEditar"))],
+    dependencies=[Depends(require_module_access("domicilios", "puedeVer"))],
 )
 def tomar_entrega(
     entrega_id: int,
@@ -2676,7 +2681,7 @@ def tomar_entrega(
 @router.put(
     "/{entrega_id}/devolver",
     response_model=DomicilioActionResponse,
-    dependencies=[Depends(require_module_access("domicilios", "puedeEditar"))],
+    dependencies=[Depends(require_module_access("domicilios", "puedeVer"))],
 )
 def devolver_entrega(
     entrega_id: int,
@@ -2718,7 +2723,7 @@ def devolver_entrega(
 @router.put(
     "/{entrega_id}/en-ruta",
     response_model=DomicilioActionResponse,
-    dependencies=[Depends(require_module_access("domicilios", "puedeEditar"))],
+    dependencies=[Depends(require_module_access("domicilios", "puedeVer"))],
 )
 def marcar_en_ruta(
     entrega_id: int,
@@ -2853,7 +2858,7 @@ def _marcar_entregado_impl(
 @router.put(
     "/{entrega_id}/entregado",
     response_model=DomicilioActionResponse,
-    dependencies=[Depends(require_module_access("domicilios", "puedeEditar"))],
+    dependencies=[Depends(require_module_access("domicilios", "puedeVer"))],
 )
 def marcar_entregado(
     entrega_id: int,
@@ -2890,7 +2895,7 @@ def marcar_entregado(
 @router.put(
     "/{entrega_id}/resolver-novedad",
     response_model=DomicilioActionResponse,
-    dependencies=[Depends(require_module_access("domicilios", "puedeEditar"))],
+    dependencies=[Depends(require_module_access("domicilios", "puedeVer"))],
 )
 def resolver_novedad(
     entrega_id: int,
@@ -2992,7 +2997,7 @@ def _resolver_novedad_operativa(entrega_id, accion, observaciones, reprogramar_p
 @router.put(
     "/{entrega_id}/no-entregado",
     response_model=DomicilioActionResponse,
-    dependencies=[Depends(require_module_access("domicilios", "puedeEditar"))],
+    dependencies=[Depends(require_module_access("domicilios", "puedeVer"))],
 )
 def marcar_no_entregado(
     entrega_id: int,

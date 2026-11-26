@@ -39,7 +39,7 @@ from app.routers import domicilios as domicilios_router
 router = APIRouter(
     prefix="/admin",
     tags=["Admin"],
-    dependencies=[Depends(require_module_access("domicilios", "puedeEditar"))],
+    dependencies=[Depends(require_module_access("domicilios", "puedeVer"))],
 )
 
 
@@ -51,10 +51,10 @@ def _err(code: str, message: str, status_code: int = 400) -> HTTPException:
 
 
 def _assert_admin(auth):
-    if not (is_super_admin_context(auth) or is_empresa_admin_context(auth)):
+    if not domicilios_router._actor_can_override_delivery(auth):
         raise _err(
             "ADMIN_REQUIRED",
-            "Solo un administrador puede regularizar entregas historicas",
+            "Se requiere acceso al modulo Domicilios para regularizar entregas historicas",
             status_code=403,
         )
 
