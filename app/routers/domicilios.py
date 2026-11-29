@@ -15,7 +15,7 @@ import shutil
 from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile
-from sqlalchemy import String, and_, bindparam, cast, exists, func, null, or_, text
+from sqlalchemy import String, and_, bindparam, cast, exists, func, literal_column, null, or_, text, union_all
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session, aliased
 
@@ -37,6 +37,7 @@ from app.models.domiciliario import Domiciliario
 from app.models.empresa import Empresa
 from app.models.empresa_configuracion_asignacion import EmpresaConfiguracionAsignacion
 from app.models.entrega import Entrega
+from app.models.estadoentrega import EstadoEntrega
 from app.models.estadopedido import EstadoPedido
 from app.models.pedido import Pedido
 from app.models.pedidodetalle import PedidoDetalle
@@ -2193,21 +2194,99 @@ def eliminar_domiciliario(
     )
 
 
+# Keep these immutable expressions identical to the Domicilios trigram indexes.
+_SEARCH_ACCENTS = "áàäâãåéèëêíìïîóòöôõúùüûñç\u0300\u0301\u0302\u0303\u0308"
+_SEARCH_ASCII = "aaaaaaeeeeiiiiooooouuuunc"
+_SEARCH_FIELDS = {
+    Entrega: ("destinatario", "telefonoDestino", "direccion", "barrioNombre",
+              "mensaje", "observacionGeneral", "observaciones", "motivoNoEntregado"),
+    Cliente: ("nombreCompleto", "telefono", "telefonoCompleto", "email"),
+    Pedido: ("codigoPedido",),
+    Producto: ("nombreProducto", "codigoProducto", "codigoCatalogo", "descripcion"),
+    PedidoDetalle: ("observacionesPersonalizados",),
+    Barrio: ("nombreBarrio",),
+    Zona: ("nombreZona",),
+    Domiciliario: ("nombre", "telefono", "email", "usuario"),
+    EstadoEntrega: ("codigo", "nombre"),
+}
+
+
+def _delivery_search_document(model):
+    # SQL literals are fixed constants, never user input. This also allows
+    # PostgreSQL generic prepared plans to match the expression indexes.
+    empty, space = literal_column("''"), literal_column("' '")
+    fields = [func.coalesce(getattr(model, name), empty) for name in _SEARCH_FIELDS[model]]
+    document = fields[0]
+    for field in fields[1:]:
+        document = document + space + field
+    return func.translate(func.lower(document), literal_column(f"'{_SEARCH_ACCENTS}'"),
+                          literal_column(f"'{_SEARCH_ASCII}'"))
+
+
+def _delivery_search_terms(search):
+    translation = str.maketrans({char: _SEARCH_ASCII[i] if i < len(_SEARCH_ASCII) else ""
+                                 for i, char in enumerate(_SEARCH_ACCENTS)})
+    normalized = unicodedata.normalize("NFC", search).lower().translate(translation)
+    return list(dict.fromkeys(normalized.split()))
+
+
+def _admin_text_order_ids(db, empresa_id, sucursal_id, search):
+    orders = db.query(Pedido.idPedido.label("pedido_id")).filter(Pedido.empresaID == int(empresa_id))
+    if sucursal_id is not None:
+        orders = orders.filter(Pedido.sucursalID == int(sucursal_id))
+    deliveries = orders.join(Entrega, and_(Entrega.pedidoID == Pedido.idPedido,
+                                           Entrega.empresaID == Pedido.empresaID))
+    deliveries = deliveries.filter(Entrega.idEntrega == current_delivery_id(db))
+    if sucursal_id is not None:
+        deliveries = deliveries.filter(func.coalesce(Entrega.sucursalID, Pedido.sucursalID) == int(sucursal_id))
+    clients = orders.join(Cliente, and_(Cliente.idCliente == Pedido.clienteID,
+                                        Cliente.empresaID == Pedido.empresaID))
+    details = orders.join(PedidoDetalle, and_(PedidoDetalle.pedidoID == Pedido.idPedido,
+                                              PedidoDetalle.empresaID == Pedido.empresaID,
+                                              PedidoDetalle.sucursalID == Pedido.sucursalID))
+    products = details.join(Producto, and_(Producto.idProducto == PedidoDetalle.productoID,
+                                          Producto.empresaID == Pedido.empresaID))
+    couriers = deliveries.join(Domiciliario, and_(Domiciliario.idDomiciliario == Entrega.domiciliarioID,
+                                                 Domiciliario.empresaID == Pedido.empresaID))
+    locations = _with_location_joins(deliveries, Entrega, Pedido)
+    zones = locations.join(Zona, Zona.idZona == Barrio.zonaID)
+    states = deliveries.join(EstadoEntrega, EstadoEntrega.idEstadoEntrega == Entrega.estadoEntregaID)
+    sources = ((orders, Pedido), (deliveries, Entrega), (clients, Cliente),
+               (products, Producto), (details, PedidoDetalle), (couriers, Domiciliario),
+               (locations, Barrio), (zones, Zona), (states, EstadoEntrega))
+    result = orders
+    for term in _delivery_search_terms(search):
+        # Each term may match a different field/table. Separate UNION branches
+        # allow the planner to use each table's trigram index, without ranking
+        # or downloading the delivery history. LIKE metacharacters are literal.
+        pattern = "%" + term.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
+        matches = union_all(*(query.filter(_delivery_search_document(model).like(pattern, escape="\\")).statement
+                              for query, model in sources))
+        result = result.filter(Pedido.idPedido.in_(matches))
+    return result
+
+
 def _admin_delivery_ids(db, empresa_id, sucursal_id, search):
     if not search or not search.strip():
         return _latest_entrega_id_subquery(db, empresa_id)
     # Select the order first using its tenant/branch number index, then look up
     # only its latest attempt. Do not rank the tenant's entire delivery history.
     term = search.strip().removeprefix("#")
-    if not re.fullmatch(r"[0-9]{1,10}", term):
-        raise _err("INVALID_ORDER_SEARCH", "Busca por numero de pedido.", 422)
     orders = db.query(
         Pedido.idPedido.label("pedido_id"),
         current_delivery_id(db).label("entrega_id"),
-    ).filter(Pedido.empresaID == int(empresa_id), Pedido.numeroPedido == int(term))
+    ).filter(Pedido.empresaID == int(empresa_id))
     if sucursal_id is not None:
         orders = orders.filter(Pedido.sucursalID == int(sucursal_id))
-    return orders.subquery()
+    if re.fullmatch(r"[0-9]+", term) and int(term) <= 9223372036854775807:
+        exact = orders.filter(Pedido.numeroPedido == int(term))
+        # A single indexed existence probe preserves precedence for an exact
+        # order number. A numeric phone without an order match uses text search.
+        if exact.with_entities(Pedido.idPedido).first() is not None:
+            return exact.subquery()
+    return orders.filter(Pedido.idPedido.in_(
+        _admin_text_order_ids(db, empresa_id, sucursal_id, search).statement
+    )).subquery()
 
 
 @router.get("", response_model=DomicilioAdminListResponse)
@@ -2218,7 +2297,7 @@ def listar_admin(
     fecha: date = Query(default_factory=colombia_today),
     db: Session = Depends(get_db),
     auth=Depends(get_current_auth_context),
-    search: Annotated[str | None, Query(alias="q", max_length=32)] = None,
+    search: Annotated[str | None, Query(alias="q", max_length=200)] = None,
 ):
     assert_same_empresa(auth, empresa_id)
     _assert_sucursal_empresa(db, empresa_id, sucursal_id)
