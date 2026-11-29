@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from app.core.delivery_queries import latest_delivery_ids
+from app.core.delivery_queries import current_delivery_id, latest_delivery_ids
 
 from app.core.timezone import colombia_now_naive, COLOMBIA_TZ
 
@@ -2193,6 +2193,23 @@ def eliminar_domiciliario(
     )
 
 
+def _admin_delivery_ids(db, empresa_id, sucursal_id, search):
+    if not search or not search.strip():
+        return _latest_entrega_id_subquery(db, empresa_id)
+    # Select the order first using its tenant/branch number index, then look up
+    # only its latest attempt. Do not rank the tenant's entire delivery history.
+    term = search.strip().removeprefix("#")
+    if not re.fullmatch(r"[0-9]{1,10}", term):
+        raise _err("INVALID_ORDER_SEARCH", "Busca por numero de pedido.", 422)
+    orders = db.query(
+        Pedido.idPedido.label("pedido_id"),
+        current_delivery_id(db).label("entrega_id"),
+    ).filter(Pedido.empresaID == int(empresa_id), Pedido.numeroPedido == int(term))
+    if sucursal_id is not None:
+        orders = orders.filter(Pedido.sucursalID == int(sucursal_id))
+    return orders.subquery()
+
+
 @router.get("", response_model=DomicilioAdminListResponse)
 def listar_admin(
     empresa_id: int = Query(..., alias="empresaID"),
@@ -2201,11 +2218,12 @@ def listar_admin(
     fecha: date = Query(default_factory=colombia_today),
     db: Session = Depends(get_db),
     auth=Depends(get_current_auth_context),
+    search: Annotated[str | None, Query(alias="q", max_length=32)] = None,
 ):
     assert_same_empresa(auth, empresa_id)
     _assert_sucursal_empresa(db, empresa_id, sucursal_id)
     estado_para_entrega = produccion_service.estado_produccion_id(db, produccion_service.ESTADO_PARA_ENTREGA)
-    latest_entrega_sq = _latest_entrega_id_subquery(db, empresa_id)
+    latest_entrega_sq = _admin_delivery_ids(db, empresa_id, sucursal_id, search)
     entrega_actual = aliased(Entrega)
 
     q = (
