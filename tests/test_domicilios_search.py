@@ -28,7 +28,6 @@ def db():
         conn.execute(text("INSERT INTO petalops.cliente (cliente_id,empresa_id,nombre_completo,email) VALUES (1,3,'Ángela Compradora','cliente@example.com'),(2,4,'Ajena','ajena@example.com')"))
         conn.execute(text("INSERT INTO petalops.empleado (id_empleado,empresa_id,nombre_empleado,cargo,activo) VALUES (1,3,'Óscar Mensajero','Domiciliario',1)"))
         conn.execute(text("INSERT INTO petalops.barrio (id_barrio,empresa_id,sucursal_id,zona_id,nombre_barrio,costo_domicilio,activo) VALUES (1,3,3,1,'Chicó',0,1)"))
-        conn.execute(text("INSERT INTO petalops.zona (id_zona,nombre_zona) VALUES (1,'Bogotá Norte')"))
         conn.execute(text("INSERT INTO petalops.estado_entrega (id_estado_entrega,codigo,nombre) VALUES (4,'ENTREGADO','Entregado')"))
         conn.execute(text("INSERT INTO petalops.producto (id_producto,empresa_id,nombre_producto,codigo_producto) VALUES (1,3,'Orquídea Rosada','FLOR-7'),(2,4,'Producto ajeno','AJENO')"))
         conn.execute(text("INSERT INTO petalops.pedido_detalle (id_pedido_detalle,empresa_id,sucursal_id,pedido_id,producto_id,observaciones_personalizados) VALUES (1,3,3,1,1,'Lazo amarillo'),(2,3,3,1,2,'')"))
@@ -89,7 +88,7 @@ def test_blank_search_keeps_normal_listing(db, term):
 
 @pytest.mark.parametrize('term', ['101074', 'Estefanía Portela', 'estefania portela', 'Portela',
     'ESTEFANÍA PORTELA', 'Estefani\u0301a Portela', '3005551234', '5551234', 'Calle 42',
-    'angela compradora', 'cliente@example.com', 'chico', 'bogota norte', 'oscar',
+    'angela compradora', 'cliente@example.com', 'chico', 'oscar',
     'orquidea', 'FLOR-7', 'lazo amarillo', 'PED-AB7', 'cumpleanos', 'timbre',
     'Portela orquidea', 'Portela entregado', 'Portela angela chico'])
 def test_search_fields_and_terms_across_fields(db, term):
@@ -143,3 +142,11 @@ def test_list_all_dates_and_states_preserves_contract(db, monkeypatch):
     with pytest.raises(HTTPException) as exc:
         candidate.listar_admin(empresa_id=4, sucursal_id=5, filtro='todos', fecha=date.today(), db=db, auth=auth, search='Portela')
     assert exc.value.status_code == 403
+
+
+def test_text_search_does_not_require_zone_table(db):
+    tables = db.execute(text("SELECT name FROM petalops.sqlite_master WHERE type='table'")).scalars().all()
+    assert 'zona' not in tables
+    query = select(candidate._admin_delivery_ids(db, 3, 3, 'Estefan\u00eda Portela'))
+    assert 'petalops.zona' not in str(query.compile(dialect=postgresql.dialect()))
+    assert db.execute(query).all() == [(1, 10)]

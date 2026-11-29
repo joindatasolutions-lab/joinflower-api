@@ -24,9 +24,6 @@ ON petalops.pedido_detalle USING gin ((translate(lower(coalesce(observaciones_pe
 CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_domicilios_barrio_texto
 ON petalops.barrio USING gin ((translate(lower(coalesce(nombre_barrio, '')), 'áàäâãåéèëêíìïîóòöôõúùüûñç̀́̂̃̈', 'aaaaaaeeeeiiiiooooouuuunc')) gin_trgm_ops);
 
-CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_domicilios_zona_texto
-ON petalops.zona USING gin ((translate(lower(coalesce(nombre_zona, '')), 'áàäâãåéèëêíìïîóòöôõúùüûñç̀́̂̃̈', 'aaaaaaeeeeiiiiooooouuuunc')) gin_trgm_ops);
-
 CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_domicilios_empleado_texto
 ON petalops.empleado USING gin ((translate(lower(coalesce(nombre_empleado, '') || ' ' || coalesce(telefono, '') || ' ' || coalesce(email, '') || ' ' || coalesce(usuario, '')), 'áàäâãåéèëêíìïîóòöôõúùüûñç̀́̂̃̈', 'aaaaaaeeeeiiiiooooouuuunc')) gin_trgm_ops);
 

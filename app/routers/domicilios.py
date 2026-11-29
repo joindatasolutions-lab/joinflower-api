@@ -2205,7 +2205,6 @@ _SEARCH_FIELDS = {
     Producto: ("nombreProducto", "codigoProducto", "codigoCatalogo", "descripcion"),
     PedidoDetalle: ("observacionesPersonalizados",),
     Barrio: ("nombreBarrio",),
-    Zona: ("nombreZona",),
     Domiciliario: ("nombre", "telefono", "email", "usuario"),
     EstadoEntrega: ("codigo", "nombre"),
 }
@@ -2249,11 +2248,10 @@ def _admin_text_order_ids(db, empresa_id, sucursal_id, search):
     couriers = deliveries.join(Domiciliario, and_(Domiciliario.idDomiciliario == Entrega.domiciliarioID,
                                                  Domiciliario.empresaID == Pedido.empresaID))
     locations = _with_location_joins(deliveries, Entrega, Pedido)
-    zones = locations.join(Zona, Zona.idZona == Barrio.zonaID)
     states = deliveries.join(EstadoEntrega, EstadoEntrega.idEstadoEntrega == Entrega.estadoEntregaID)
     sources = ((orders, Pedido), (deliveries, Entrega), (clients, Cliente),
                (products, Producto), (details, PedidoDetalle), (couriers, Domiciliario),
-               (locations, Barrio), (zones, Zona), (states, EstadoEntrega))
+               (locations, Barrio), (states, EstadoEntrega))
     result = orders
     for term in _delivery_search_terms(search):
         # Each term may match a different field/table. Separate UNION branches
